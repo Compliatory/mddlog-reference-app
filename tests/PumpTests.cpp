@@ -92,6 +92,18 @@ int main() {
         require(events.front().time().availability() == mddlog::core::TimeAvailability::Doubtful, "doubtful time");
         clock.timeSet();
         require(device.start() == Outcome::Done, "start after time set");
+        require(device.stop() == Outcome::Done, "stop after time set");
+        (void)drain(ring);
+
+        // A restart that cannot prove the previous session was complete forbids new actions.
+        pump::Trail restarted{ring, clock, "operator-1"};
+        pump::Pump  again{motor, restarted};
+        restarted.previousSessionUncertain();
+        require(again.program(1000) == Outcome::AuditRefused, "uncertain previous session");
+        restarted.acknowledgeGap();
+        require(again.program(1000) == Outcome::Done, "allowed after acknowledgement");
+        (void)drain(ring);
+        require(device.start() == Outcome::Done, "start again");
         require(drain(ring).front().time().availability() == mddlog::core::TimeAvailability::Available, "reliable again");
         return 0;
     } catch (const std::exception& error) {

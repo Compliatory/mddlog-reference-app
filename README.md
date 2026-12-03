@@ -25,6 +25,9 @@ La base sans instrumentation reste sur la branche `baseline`.
 - L'arrêt n'est jamais bloqué par l'audit.
 - Un résultat que la piste n'a pas pu admettre est compté ; aucune action nouvelle n'est permise
   avant son acquittement par l'opérateur.
+- Au démarrage, l'acquittement est exigé sauf si la session précédente a laissé la preuve d'un
+  arrêt complet, sans lacune ni enregistrement en attente (`--state`). Un arrêt brutal, un état
+  perdu ou la première mise en service sont donc traités comme inconnus.
 - L'admission n'est ni l'exécution ni la persistance durable.
 
 ## Construire et exécuter

@@ -4,6 +4,7 @@
  */
 #include <cerrno>
 
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
@@ -48,6 +49,7 @@ public:
 
 struct Options {
     std::string journal;
+    std::string state;
     std::string socket;
     std::string provider;
     uid_t       serverUid = 0;
@@ -80,6 +82,8 @@ Options parse(std::span<char*> arguments) {
             const std::string_view value{arguments[++i]};
             if (name == "--journal")
                 options.journal = value;
+            else if (name == "--state")
+                options.state = value;
             else if (name == "--witness")
                 options.socket = value;
             else if (name == "--provider")
@@ -94,8 +98,8 @@ Options parse(std::span<char*> arguments) {
                 throw std::invalid_argument("unknown option");
         }
     }
-    if (options.journal.empty() || options.socket.empty() || options.provider.empty() || options.boot.empty())
-        throw std::invalid_argument("--journal, --witness, --provider, --server-uid and --boot are required");
+    if (options.journal.empty() || options.state.empty() || options.socket.empty() || options.provider.empty() || options.boot.empty())
+        throw std::invalid_argument("--journal, --state, --witness, --provider, --server-uid and --boot are required");
     return options;
 }
 
@@ -114,6 +118,42 @@ std::string_view name(pump::Outcome outcome) {
     }
     return "Unknown";
 }
+
+/**
+ * @brief Evidence that the last session left no unacknowledged gap. It is consumed at start and
+ * written again only by a complete stop, so a crash, a lost file or a first start all mean "unknown".
+ */
+class CleanMarker {
+public:
+    explicit CleanMarker(const std::filesystem::path& directory) : folder(directory), file(directory / "clean") {}
+
+    /** @brief Whether the marker was there; it is durably removed before returning. */
+    [[nodiscard]] bool consume() const {
+        const bool present = std::filesystem::remove(file);
+        sync(folder);
+        return present;
+    }
+
+    void write() const {
+        const int created = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (created < 0 || ::close(created) != 0)
+            throw std::runtime_error("cannot record a clean stop");
+        sync(folder);
+    }
+
+private:
+    static void sync(const std::filesystem::path& directory) {
+        const int  handle = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        const bool done   = handle >= 0 && ::fsync(handle) == 0;
+        if (handle >= 0)
+            (void)::close(handle);
+        if (!done)
+            throw std::runtime_error("cannot synchronize the state directory");
+    }
+
+    std::filesystem::path folder;
+    std::filesystem::path file;
+};
 
 void reply(const std::string& line) {
     std::cout << line << '\n' << std::flush;
@@ -156,6 +196,9 @@ int run(const Options& options) {
     SimulatedMotor motor;
     pump::Trail    trail{ring, clock, "operator-1"};
     pump::Pump     device{motor, trail};
+    CleanMarker    marker{options.state};
+    if (!marker.consume())
+        trail.previousSessionUncertain();
 
     // --- Host loop --------------------------------------------------------------------------
     bool held    = false;  // Simulation only: a host that stops servicing the audit trail.
@@ -184,7 +227,7 @@ int run(const Options& options) {
             reply("jump");
         } else if (command == "health") {
             const auto health = (*service)->health();
-            reply(std::format("health handedOff={} pending={} unconfirmed={} unanchored={} losses={} noSpace={} reclaimed={} unrecorded={}",
+            reply(std::format("health handedOff={} pending={} unconfirmed={} unanchored={} losses={} noSpace={} reclaimed={} unrecorded={} gap={}",
                               health.delivery.handedOff,
                               health.delivery.pendingInRings,
                               health.unconfirmed,
@@ -192,7 +235,8 @@ int run(const Options& options) {
                               health.delivery.reportedLosses,
                               health.storage.counters.noSpace,
                               health.storage.counters.segmentsReclaimed,
-                              trail.unrecordedOutcomes()));
+                              trail.unrecordedOutcomes(),
+                              trail.hasGap()));
         } else if (command == "quit") {
             running = false;
         } else {
@@ -227,6 +271,9 @@ int run(const Options& options) {
 
     // --- Shutdown: producers are quiescent ----------------------------------------------------
     const auto stopped = (*service)->stop(std::size_t{16});
+    if (!trail.hasGap() && stopped.closed && stopped.status == AuditStopStatus::Completed && stopped.health.delivery.pendingInRings == 0
+        && stopped.health.unconfirmed == 0)
+        marker.write();
     reply(std::format("closed={} status={} pending={} unconfirmed={} unanchored={}",
                       stopped.closed,
                       std::to_underlying(stopped.status),

@@ -75,7 +75,7 @@ public:
 private:
     /** @brief Host policy: no new action without its request admitted, nor after an unacknowledged gap. */
     [[nodiscard]] bool mayAct(Operation operation) {
-        return trail.unrecordedOutcomes() == 0 && trail.requested(operation);
+        return !trail.hasGap() && trail.requested(operation);
     }
 
     Actuator&     actuator;

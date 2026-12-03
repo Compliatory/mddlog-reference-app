@@ -38,9 +38,20 @@ public:
         return lost;
     }
 
+    /** @brief The host cannot establish that the previous session left no gap. */
+    void previousSessionUncertain() noexcept {
+        uncertain = true;
+    }
+
+    /** @brief Whether new actions are forbidden until the operator acknowledges. */
+    [[nodiscard]] bool hasGap() const noexcept {
+        return uncertain || lost != 0;
+    }
+
     /** @brief The operator has taken note of the gap; new actions are allowed again. */
     void acknowledgeGap() noexcept {
-        lost = 0;
+        lost      = 0;
+        uncertain = false;
     }
 
 private:
@@ -58,7 +69,8 @@ private:
     Clock&                                        clock;
     mddlog::core::AuditContext                    context;
     std::array<mddlog::core::AuditDescription, 3> descriptions{describe("pump.program"), describe("pump.start"), describe("pump.stop")};
-    std::uint64_t                                 lost = 0;
+    std::uint64_t                                 lost      = 0;
+    bool                                          uncertain = false;
 };
 
 }  // namespace pump

@@ -49,7 +49,7 @@ class Lines:
             check(remaining > 0, 'no answer from process')
             if select.select([self.process.stdout], [], [], remaining)[0]:
                 chunk = os.read(self.process.stdout.fileno(), 4096)
-                check(chunk, f'process ended: {self.process.wait(timeout=5)}')
+                check(chunk, f'process ended: {self.process.wait(timeout=90)}')
                 self.pending += chunk
         line, self.pending = self.pending.split(b'\n', 1)
         return line.decode()
@@ -71,7 +71,7 @@ class Site:
         self.root = Path(tempfile.mkdtemp(prefix='pump-site-'))
         self.root.chmod(0o711)
         for name, uid, mode in (('witness', WITNESS, 0o700), ('endpoint', WITNESS, 0o711),
-                                ('journal', WRITER, 0o700), ('reader', READER, 0o700),
+                                ('journal', WRITER, 0o700), ('state', WRITER, 0o700), ('reader', READER, 0o700),
                                 ('retained', READER, 0o700), ('bin', 0, 0o755)):
             path = self.root / name
             path.mkdir()
@@ -103,13 +103,16 @@ class Site:
         self.witness.process.send_signal(signal.SIGTERM)
         check(self.witness.process.wait(timeout=15) == 0, 'witness did not stop cleanly')
 
-    def pump(self, boot, *extra):
+    def pump(self, boot, *extra, acknowledge=True):
         pump = Lines([self.tool('pumpd'), '--journal', str(self.root / 'journal'),
+                      '--state', str(self.root / 'state'),
                       '--witness', str(self.socket), '--provider', PROVIDER,
                       '--server-uid', str(WITNESS), '--boot', str(boot),
                       '--declare-qualified-fsync', *extra], WRITER)
         self.pumps.append(pump)
         check(pump.read() == 'ready', 'pump not ready')
+        if acknowledge:  # the operator acknowledges whatever the host could not establish
+            check(pump.ask('ack') == 'ack', 'acknowledgement')
         return pump
 
     def image(self):
@@ -265,9 +268,14 @@ def restart_and_rollback(site):
     settle(pump, lambda v: v['unanchored'] == '0' and v['pending'] == '0')
     pump.kill()  # abrupt process end while infusing
 
-    pump = site.pump(3)
+    pump = site.pump(3, acknowledge=False)
+    check(pump.ask('program 3000') == 'program AuditRefused', 'a killed session is not forgotten')
+    check(pump.ask('ack') == 'ack', 'acknowledgement')
     check(pump.ask('program 3000') == 'program Done', 'program after abrupt end')
     settle(pump, lambda v: v['unanchored'] == '0' and v['pending'] == '0')
+    quit_pump(pump)
+    pump = site.pump(4, acknowledge=False)
+    check(pump.ask('program 4000') == 'program Done', 'a complete stop needs no acknowledgement')
     quit_pump(pump)
     # Each CLI run is a new reader process restoring the persisted position.
     killed_code, killed = site.inspect(*retained, '--update-retained', expect={0, 3, 4})
