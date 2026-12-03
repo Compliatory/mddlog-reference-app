@@ -67,6 +67,7 @@ jobs:
             cmake --version | head -1
             findmnt -no FSTYPE,SOURCE -T /tmp
           } > results/environment.txt
+          cp build/_deps/mddlog-build/mddlog-build-info-*.json results/
           python3 -B scripts/measure-readability.py origin/baseline HEAD > results/readability.md
           cat results/environment.txt results/readability.md
       - uses: actions/upload-artifact@v4
