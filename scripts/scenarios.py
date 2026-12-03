@@ -22,7 +22,7 @@ WITNESS, WRITER, RETIRER, READER = 2001, 2002, 2003, 2004
 PROVIDER = 'pump-site-witness'
 BOOTS = range(1, 5)
 REQUESTED, EXECUTED, FAILED = 0, 2, 3
-ROLLED_BACK, ANCHORED = 2, 7
+ROLLED_BACK, INCOMPLETE, ANCHORED = 2, 6, 7
 
 
 def check(condition, message):
@@ -296,7 +296,8 @@ def restart_and_rollback(site):
     # The journal alone goes back: the witness still holds the newer anchors.
     restore(backup, site.root / 'journal', WRITER)
     code, rolled = site.inspect(expect={3})
-    check(ROLLED_BACK in all_verdicts(rolled).values(), f'journal rollback: {all_verdicts(rolled)}')
+    # Streams the witness anchored and the restored journal lacks are reported incomplete.
+    check(all_verdicts(rolled)['pump/boot-2'] == INCOMPLETE, f'journal rollback: {all_verdicts(rolled)}')
 
     # The witness goes back too: only the position the reader retained can tell.
     site.stop_witness()
@@ -304,7 +305,8 @@ def restart_and_rollback(site):
     site.start_witness()
     forgotten_code, forgotten = site.inspect(expect={0, 4})
     both_code, both = site.inspect(*retained, expect={3})
-    check(ROLLED_BACK in all_verdicts(both).values(), f'full rollback: {all_verdicts(both)}')
+    check({ROLLED_BACK, INCOMPLETE} & set(all_verdicts(both).values()),
+          f'full rollback: {all_verdicts(both)}')
     return {'afterKillExit': killed_code, 'afterKillVerdicts': all_verdicts(killed),
             'journalRollbackExit': code, 'journalRollbackVerdicts': all_verdicts(rolled),
             'bothRolledBackWithoutRetainedExit': forgotten_code,

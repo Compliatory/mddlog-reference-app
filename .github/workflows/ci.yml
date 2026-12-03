@@ -61,6 +61,8 @@ jobs:
             . /etc/os-release && echo "$PRETTY_NAME"
             /usr/lib/llvm-21/bin/clang++ --version | head -1
             dpkg-query -W -f='${db:Status-Abbrev}${Package} ${Version}\n' 'libc++*' 'clang-21' | grep '^ii'
+            ldd "$(find build -type f -executable -name pumpd -print -quit)" | grep -E 'libc\+\+'
+            readlink -f /usr/lib/x86_64-linux-gnu/libc++.so.1 || true
             cmake --version | head -1
             findmnt -no FSTYPE,SOURCE -T /tmp
           } > results/environment.txt
