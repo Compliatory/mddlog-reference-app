@@ -12,7 +12,8 @@ permissions:
 jobs:
   linux:
     name: Linux (Clang 21, libc++)
-    runs-on: ubuntu-latest
+    # Pinned: on 26.04 the libc++ 21 headers come with a libc++ 22 runtime.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
