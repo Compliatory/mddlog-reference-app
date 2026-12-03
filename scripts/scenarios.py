@@ -49,7 +49,8 @@ class Lines:
             check(remaining > 0, 'no answer from process')
             if select.select([self.process.stdout], [], [], remaining)[0]:
                 chunk = os.read(self.process.stdout.fileno(), 4096)
-                check(chunk, f'process ended: {self.process.wait(timeout=90)}')
+                if not chunk:
+                    raise AssertionError(f'process ended: {self.process.wait(timeout=5)}')
                 self.pending += chunk
         line, self.pending = self.pending.split(b'\n', 1)
         return line.decode()
