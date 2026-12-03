@@ -14,9 +14,10 @@ ou validation de production.
 | `src/Clock.cppm` | temps civil, sa fiabilité et le temps écoulé depuis le démarrage |
 | `src/Pumpd.cpp` | point de composition : stockage, témoin, service, boucle de l'hôte |
 | `scripts/scenarios.py` | scénarios réels : fichiers, témoin et lecteur sous des UID distincts |
-| `scripts/measure-readability.py` | comparaison avec la branche `baseline`, sans audit |
+| `scripts/measure-readability.py` | comparaison avec la base sans audit |
 
-La base sans instrumentation reste sur la branche `baseline`.
+La base sans instrumentation est le commit
+`6b7fcf6743004a9ce82c87441b9655d0bff101c6` ([PR 1](https://github.com/Compliatory/mddlog-reference-app/pull/1)).
 
 ## Politique de l'hôte
 
