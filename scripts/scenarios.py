@@ -177,6 +177,13 @@ def verdicts(projection):
             for s in projection['report']['streams']}
 
 
+def all_verdicts(projection):
+    """Verdicts of the journal's streams and of those only the witness or the reader still knows."""
+    report = projection['report']
+    return {**verdicts(projection),
+            **{entry['streamId']: entry['verdictId'] for entry in report['unlisted']}}
+
+
 def settle(pump, condition, timeout=15.0):
     deadline = time.monotonic() + timeout
     while True:
@@ -260,6 +267,10 @@ def restart_and_rollback(site):
     quit_pump(pump)
     backup = site.root / 'backup'
     shutil.copytree(site.root / 'journal', backup)
+    site.stop_witness()
+    witness_backup = site.root / 'witness-backup'
+    shutil.copytree(site.root / 'witness', witness_backup)
+    site.start_witness()
     retained = site.enroll_reader()
     site.inspect(*retained, '--update-retained', expect={0, 4})
 
@@ -282,21 +293,33 @@ def restart_and_rollback(site):
     killed_code, killed = site.inspect(*retained, '--update-retained', expect={0, 3, 4})
     check(('pump.start', EXECUTED) in trail(killed, 'pump/boot-2'), 'record before the kill kept')
 
-    for path in (site.root / 'journal').iterdir():
-        path.unlink()
-    for path in backup.iterdir():
-        shutil.copyfile(path, site.root / 'journal' / path.name)
-    for path in (site.root / 'journal').iterdir():
-        os.chown(path, WRITER, WRITER)
-        path.chmod(0o600)
+    # The journal alone goes back: the witness still holds the newer anchors.
+    restore(backup, site.root / 'journal', WRITER)
+    code, rolled = site.inspect(expect={3})
+    check(ROLLED_BACK in all_verdicts(rolled).values(), f'journal rollback: {all_verdicts(rolled)}')
+
+    # The witness goes back too: only the position the reader retained can tell.
     site.stop_witness()
+    restore(witness_backup, site.root / 'witness', WITNESS)
     site.start_witness()
-    code, rolled = site.inspect(*retained, expect={3})
-    check(ROLLED_BACK in verdicts(rolled).values() or any(
-        s['report']['verdictId'] == ROLLED_BACK for s in rolled['report'].get('unlisted', [])
-        if 'report' in s), f'rollback not reported: {verdicts(rolled)}')
-    return {'afterKillExit': killed_code, 'afterKillVerdicts': verdicts(killed),
-            'rollbackExit': code, 'rollbackVerdicts': verdicts(rolled)}
+    forgotten_code, forgotten = site.inspect(expect={0, 4})
+    both_code, both = site.inspect(*retained, expect={3})
+    check(ROLLED_BACK in all_verdicts(both).values(), f'full rollback: {all_verdicts(both)}')
+    return {'afterKillExit': killed_code, 'afterKillVerdicts': all_verdicts(killed),
+            'journalRollbackExit': code, 'journalRollbackVerdicts': all_verdicts(rolled),
+            'bothRolledBackWithoutRetainedExit': forgotten_code,
+            'bothRolledBackWithoutRetainedVerdicts': all_verdicts(forgotten),
+            'bothRolledBackWithRetainedExit': both_code,
+            'bothRolledBackWithRetainedVerdicts': all_verdicts(both)}
+
+
+def restore(source, destination, owner):
+    for path in destination.iterdir():
+        path.unlink()
+    for path in source.iterdir():
+        shutil.copyfile(path, destination / path.name)
+        os.chown(destination / path.name, owner, owner)
+        (destination / path.name).chmod(0o600)
 
 
 def witness_unavailable(site):
@@ -329,6 +352,8 @@ def capacity_full(site):
     values = fields(pump.ask('health'))
     check(pump.ask('program 1') == 'program AuditRefused', 'refusal persists while full')
     closed = quit_pump(pump)
+    check(closed['closed'] == 'false' and int(closed['pending']) > 0,
+          f'records kept pending must be reported at stop: {closed}')
     return {'admitted': admitted, 'health': values, 'stop': closed}
 
 
