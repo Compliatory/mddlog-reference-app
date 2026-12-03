@@ -12,11 +12,13 @@ permissions:
 jobs:
   linux:
     name: Linux (Clang 21, libc++)
-    runs-on: ubuntu-latest
+    # Pinned: on 26.04 the libc++ 21 headers come with a libc++ 22 runtime.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: '4.3.1'
@@ -40,3 +42,36 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Run the real-chain scenarios under separate UIDs
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          tool() { find build -type f -executable -name "$1" -print -quit; }
+          sudo python3 -B scripts/scenarios.py --pumpd "$(tool pumpd)" \
+            --witness "$(tool mddlog_witness)" --audit "$(tool mddlog-audit)" \
+            --results results/scenarios.json
+      - name: Record the environment and the readability measure
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          {
+            echo "app=$(git rev-parse HEAD)"
+            echo "mddlog=$(git -C build/_deps/mddlog-src rev-parse HEAD)"
+            uname -srm
+            . /etc/os-release && echo "$PRETTY_NAME"
+            /usr/lib/llvm-21/bin/clang++ --version | head -1
+            dpkg-query -W -f='${db:Status-Abbrev}${Package} ${Version}\n' 'libc++*' 'clang-21' | grep '^ii'
+            ldd "$(find build -type f -executable -name pumpd -print -quit)" | grep -E 'libc\+\+'
+            readlink -f /usr/lib/x86_64-linux-gnu/libc++.so.1 || true
+            cmake --version | head -1
+            findmnt -no FSTYPE,SOURCE -T /tmp
+          } > results/environment.txt
+          cp build/_deps/mddlog-build/mddlog-build-info-*.json results/
+          python3 -B scripts/measure-readability.py 6b7fcf6743004a9ce82c87441b9655d0bff101c6 HEAD > results/readability.md
+          cat results/environment.txt results/readability.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenarios
+          path: results/
